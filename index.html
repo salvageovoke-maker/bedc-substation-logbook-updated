@@ -234,6 +234,8 @@ button:disabled{opacity:.4;cursor:not-allowed}.btn-light{background:#fff;color:#
 .trend-select{border:1px solid #ccd9e1;border-radius:9px;padding:9px 11px;background:#fff;color:#19384e;font:inherit;font-size:12px;max-width:100%}
 .trend-two-col{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .trend-stat-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.trend-stat-list + .trend-stat-list{margin-top:8px}
+.missing-readings-panel{margin:10px 0 14px;padding:13px;border:1px solid #d7e3ea;border-radius:12px;background:#f7fafc}.missing-readings-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:10px}.missing-readings-fields label{display:grid;gap:5px;color:#536675;font-size:12px;font-weight:700}.missing-readings-panel .muted{font-size:11px;margin:9px 0 0}@media(max-width:480px){.missing-readings-fields{grid-template-columns:1fr}}
 .trend-stat{padding:10px;border-radius:10px;background:#f4f8fa}
 .trend-stat span{display:block;color:#758692;font-size:10px}
 .trend-stat strong{display:block;color:#1c3b51;font-size:14px;margin-top:3px}
@@ -477,9 +479,21 @@ button:disabled{opacity:.4;cursor:not-allowed}.btn-light{background:#fff;color:#
     <div class="load-toolbar">
       <div><h2>Feeder Load Record</h2><div class="muted">Hourly energy readings for each configured 11kV incomer and phase current and energy readings for each outgoing feeder.</div></div>
       <div class="archive-actions">
-        <button class="btn-primary" id="generateMissingReadingsBtn" type="button">Generate Missing Readings</button>
+        <button class="btn-primary" id="generateMissingReadingsBtn" type="button" aria-expanded="false" aria-controls="missingReadingsPanel">Generate Missing Readings</button>
+        <button class="btn-light" id="clearGeneratedReadingsBtn" type="button">Clear Generated Readings</button>
         <button class="btn-danger" id="clearLoadBtn">Clear load data</button>
       </div>
+    </div>
+    <div class="missing-readings-panel" id="missingReadingsPanel" hidden>
+      <div class="missing-readings-fields">
+        <label>From time<select id="missingReadingsStart" class="trend-select"></select></label>
+        <label>To time<select id="missingReadingsEnd" class="trend-select"></select></label>
+      </div>
+      <div class="archive-actions">
+        <button class="btn-primary" id="runMissingReadingsBtn" type="button">Generate Selected Readings</button>
+        <button class="btn-light" id="cancelMissingReadingsBtn" type="button">Cancel</button>
+      </div>
+      <p class="muted">Only empty cells within the selected time range will be estimated. Existing readings will not be changed.</p>
     </div>
     <p class="load-help">Enter readings in the cells. Changes are saved automatically on this device and remain available until you clear them. Generated values are estimates and are marked with an asterisk.</p>
     <div class="load-scroll" tabindex="0" aria-label="Scrollable feeder load table">
@@ -1072,7 +1086,21 @@ function renderLoadRows(){
  $('loadRows').innerHTML=times.map((time,i)=>{const key=String(i).padStart(2,'0'),vals=loadData[key]||{};return `<tr><th scope="row">${time}</th>${cols.map(c=>{const estimated=!!(vals._estimated&&vals._estimated[c.field]);return `<td class="${c.cls}"><input class="${estimated?'estimated-reading':''}" type="number" inputmode="decimal" step="any" data-load-time="${key}" data-load-field="${c.field}" aria-label="${time} ${feederEscape(c.label)}${estimated?' estimated':''}" title="${estimated?'Estimated reading. Replace with the actual meter reading when available.':''}" value="${vals[c.field]??''}">${estimated?'<span class="estimate-mark" aria-hidden="true">*</span>':''}</td>`;}).join('')}</tr>`;}).join('');
  document.querySelectorAll('[data-load-field]').forEach(input=>input.addEventListener('input',()=>{const t=input.dataset.loadTime,f=input.dataset.loadField;if(!loadData[t])loadData[t]={};if(input.value==='')delete loadData[t][f];else loadData[t][f]=input.value;if(loadData[t]._estimated)delete loadData[t]._estimated[f];if(loadData[t]._estimated&&Object.keys(loadData[t]._estimated).length===0)delete loadData[t]._estimated;if(Object.keys(loadData[t]).length===0)delete loadData[t];saveReadings();renderDashboard();if($('trendsPage')&&!$('trendsPage').hidden)renderLoadTrends();if($('dailyReportBox').classList.contains('show'))renderDailyReport();}));
 }
+function populateMissingReadingTimeSelectors(){
+ const options=Array.from({length:24},(_,i)=>String((i+1)%24).padStart(2,'0')+':00');
+ ['missingReadingsStart','missingReadingsEnd'].forEach(id=>{$(id).innerHTML=options.map((time,i)=>`<option value="${i}">${time}</option>`).join('');});
+ $('missingReadingsStart').value='0';$('missingReadingsEnd').value='23';
+}
+populateMissingReadingTimeSelectors();
+function closeMissingReadingsPanel(){ $('missingReadingsPanel').hidden=true;$('generateMissingReadingsBtn').setAttribute('aria-expanded','false'); }
+$('generateMissingReadingsBtn').addEventListener('click',()=>{
+ const panel=$('missingReadingsPanel');panel.hidden=!panel.hidden;
+ $('generateMissingReadingsBtn').setAttribute('aria-expanded',String(!panel.hidden));
+});
+$('cancelMissingReadingsBtn').addEventListener('click',closeMissingReadingsPanel);
 function generateMissingReadings(){
+ const startIndex=Number($('missingReadingsStart').value),endIndex=Number($('missingReadingsEnd').value);
+ if(!Number.isInteger(startIndex)||!Number.isInteger(endIndex)||startIndex<0||endIndex>23||startIndex>endIndex){alert('Please select a valid time range. The start time must not be later than the end time.');return;}
  const fields=activeLoadColumns().map(c=>c.field);
  const rows=Array.from({length:24},(_,i)=>loadData[String(i).padStart(2,'0')]||{});
  const plans=[];
@@ -1083,9 +1111,9 @@ function generateMissingReadings(){
    if(raw!==undefined&&raw!==null&&String(raw).trim()!==''&&Number.isFinite(Number(raw)))known.push({index,value:Number(raw)});
   });
   if(!known.length)return;
-  rows.forEach((row,index)=>{
-   const raw=row[field];
-   if(raw!==undefined&&raw!==null&&String(raw).trim()!=='')return;
+  for(let index=startIndex;index<=endIndex;index++){
+   const row=rows[index],raw=row[field];
+   if(raw!==undefined&&raw!==null&&String(raw).trim()!=='')continue;
    let estimate;
    const before=[...known].reverse().find(point=>point.index<index);
    const after=known.find(point=>point.index>index);
@@ -1100,21 +1128,22 @@ function generateMissingReadings(){
     const last=known[known.length-1],previous=known[known.length-2];
     const slope=(last.value-previous.value)/(last.index-previous.index);
     estimate=last.value+slope*(index-last.index);
-   }else{
-    // One actual reading cannot establish a defensible trend.
-    return;
-   }
-   // Current and energy readings cannot be negative.
+   }else continue;
    estimate=Math.max(0,estimate);
    plans.push({index,field,value:Number(estimate.toFixed(3))});
-  });
+  }
  });
  if(!plans.length){
-  alert('No missing readings could be estimated. Each column needs at least two actual readings to estimate values at the beginning or end of the day. Existing readings were not changed.');
+  alert('No missing readings could be estimated in the selected time range. Each column needs sufficient actual readings to estimate the selected empty cells. Existing readings were not changed.');
   return;
  }
+ const startTime=String((startIndex+1)%24).padStart(2,'0')+':00',endTime=String((endIndex+1)%24).padStart(2,'0')+':00';
  const count=plans.length;
- if(!confirm(`Generate ${count} estimated reading${count===1?'':'s'} in empty cells?\n\nMissing values between actual readings will use linear interpolation. Values before the first actual reading and after the last actual reading will use the trend from the nearest two actual readings. If a column has only one actual reading, its other empty cells will remain blank.\n\nExisting readings will not be changed. Generated values will be marked with an asterisk.`))return;
+ if(!confirm(`Generate ${count} estimated reading${count===1?'':'s'} between ${startTime} and ${endTime}?
+
+Missing values between actual readings will use linear interpolation. Values before the first actual reading and after the last actual reading will use the trend from the nearest two actual readings. If a column has only one actual reading, its other empty cells will remain blank.
+
+Existing readings will not be changed. Generated values will be marked with an asterisk.`))return;
  plans.forEach(plan=>{
   const key=String(plan.index).padStart(2,'0');
   if(!loadData[key])loadData[key]={};
@@ -1122,14 +1151,28 @@ function generateMissingReadings(){
   if(!loadData[key]._estimated)loadData[key]._estimated={};
   loadData[key]._estimated[plan.field]=true;
  });
- saveReadings();
- renderLoadRows();
- renderDashboard();
+ saveReadings();renderLoadRows();renderDashboard();
  if($('trendsPage')&&!$('trendsPage').hidden)renderLoadTrends();
  if($('dailyReportBox').classList.contains('show'))renderDailyReport();
- alert(`${count} estimated reading${count===1?'':'s'} generated. They are marked with an asterisk. Replace them with actual readings when available.`);
+ closeMissingReadingsPanel();
+ alert(`${count} estimated reading${count===1?'':'s'} generated between ${startTime} and ${endTime}. They are marked with an asterisk.`);
 }
-$('generateMissingReadingsBtn').addEventListener('click',generateMissingReadings);
+$('runMissingReadingsBtn').addEventListener('click',generateMissingReadings);
+$('clearGeneratedReadingsBtn').addEventListener('click',()=>{
+ const removed=Object.values(loadData).reduce((total,row)=>total+Object.keys(row?._estimated||{}).filter(field=>row._estimated[field]&&Object.prototype.hasOwnProperty.call(row,field)).length,0);
+ if(!removed){alert('There are no generated readings to clear.');return;}
+ if(!confirm(`Clear ${removed} generated reading${removed===1?'':'s'}? Actual manually entered readings will be kept.`))return;
+ Object.keys(loadData).forEach(key=>{
+  const row=loadData[key];if(!row||!row._estimated)return;
+  Object.keys(row._estimated).forEach(field=>{if(row._estimated[field])delete row[field];});
+  delete row._estimated;
+  if(Object.keys(row).length===0)delete loadData[key];
+ });
+ saveReadings();renderLoadRows();renderDashboard();
+ if($('trendsPage')&&!$('trendsPage').hidden)renderLoadTrends();
+ if($('dailyReportBox').classList.contains('show'))renderDailyReport();
+ alert(`${removed} generated reading${removed===1?'':'s'} cleared. Actual readings were preserved.`);
+});
 
 function numericReading(row,field){const value=Number(row?.[field]??0);return Number.isFinite(value)&&value>0?value:0;}
 
