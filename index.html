@@ -1086,8 +1086,13 @@ function activeLoadColumns(){
 }
 const LOAD_CURRENT_FIELD_FEEDERS=Object.fromEntries(SLOT_DEFS.flatMap(def=>{const map=LEGACY_LOAD_MAP[def.id];return [[map.R,def.id],[map.Y,def.id],[map.B,def.id]];}));
 function loadSlotTimestamp(index){
+ // Load rows represent the operational calendar day: 01:00 through 00:00.
+ // Anchor them to local midnight, not the session creation time. A session
+ // can begin later in the day, and using its clock time shifts early slots
+ // into the past and incorrectly marks healthy feeders as unavailable.
  const sessionStart=(data&&Number.isFinite(data.start))?data.start:Date.now();
  const slotHour=(index+1)%24,d=new Date(sessionStart);
+ d.setHours(0,0,0,0);
  if(slotHour===0)d.setDate(d.getDate()+1);
  d.setHours(slotHour,0,0,0);
  return d.getTime();
