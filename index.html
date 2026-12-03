@@ -857,6 +857,8 @@ function saveTopologySettings(){
 }
 
 let data, reportVisible=false, editingId=null;
+let faultRecords=[],editingFaultId=null;
+let equipmentRecords=[],editingEquipmentId=null;
 const $=id=>document.getElementById(id);
 const SUBSTATION_SETTINGS_KEY='bedc_substation_identity_v1';
 function loadSubstationName(){try{const v=JSON.parse(localStorage.getItem(SUBSTATION_SETTINGS_KEY)||'null');if(v&&typeof v.name==='string'&&v.name.trim())return v.name.trim();}catch(e){}return 'Orogun Injection Substation';}
@@ -889,6 +891,7 @@ function load(){
   catch(e){storageAvailable=false;}
   return fresh();
 }
+data=load();
 function fmtDuration(ms){ms=Math.max(0,Math.floor(ms/60000)*60000);const h=Math.floor(ms/3600000),m=Math.floor(ms%3600000/60000);return `${h}hrs ${m}mins`;}
 function dateTime(ts){const d=new Date(ts);return d.toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'})+' '+d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})+'.'+String(d.getMilliseconds()).padStart(3,'0');}
 function inputDate(ts){const d=new Date(ts);const pad=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;}
@@ -1920,7 +1923,7 @@ $('refreshArchiveBtn').onclick=renderArchive;
 
 
 const FAULT_KEY='bedc_substation_outage_fault_register_v1';
-let faultRecords=[],editingFaultId=null;
+faultRecords=faultRecords||[];editingFaultId=null;
 function loadFaultRecords(){
  try{const v=JSON.parse(localStorage.getItem(FAULT_KEY)||'[]');return Array.isArray(v)?v:[];}catch(e){return [];}
 }
@@ -2008,7 +2011,7 @@ faultRecords=loadFaultRecords();
 
 
 const EQUIPMENT_KEY='bedc_substation_equipment_inspections_v1';
-let equipmentRecords=[],editingEquipmentId=null;
+equipmentRecords=equipmentRecords||[];editingEquipmentId=null;
 function loadEquipmentRecords(){
  try{const v=JSON.parse(localStorage.getItem(EQUIPMENT_KEY)||'[]');return Array.isArray(v)?v:[];}catch(e){return [];}
 }
@@ -2163,7 +2166,7 @@ try{
   syncFeederSelects();
   applySubstationName();
   applyFeederNames();
-  data=load();normalizeTimeline();save();render();
+  normalizeTimeline();save();render();
   setInterval(()=>{if(backupRestoreReloadPending)return;try{normalizeTimeline();save();
 
 
