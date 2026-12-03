@@ -993,9 +993,11 @@ function feederCard(f,r){
  `<div class="timer-card"><div class="donut" style="--progress:${progress}%"><div><strong>${fmtDuration(rem).replace('hrs ','h ').replace('mins','m')}</strong><small>REMAINING</small></div></div><div class="timer-info"><strong>${f.budget/3600000} hour supply allowance</strong><p>${lock?'Allowance exhausted. Reset required.':on?'Countdown running while feeder is ON.':'Countdown paused while feeder is OFF.'}</p><p>Used: ${fmtDuration(used)}</p></div></div>`}
  </article>`;
 }
-function render(){
+function render(options={}){
  const r=currentState();
- if(typeof renderLoadRows==='function')renderLoadRows();
+ // Do not rebuild the Load table during the one-second dashboard refresh.
+ // Replacing its input elements interrupts focus and closes the mobile keyboard.
+ if(!options.preserveLoad && typeof renderLoadRows==='function')renderLoadRows();
  if(typeof renderDashboard==='function')renderDashboard();
  $('feederCards').innerHTML=FEEDERS.map(f=>feederCard(f,r)).join('');
  document.querySelectorAll('[data-switch]').forEach(b=>b.addEventListener('click',()=>{const [id,a]=b.dataset.switch.split(':');switchFeeder(id,a);}));
@@ -2176,7 +2178,7 @@ try{
   setInterval(()=>{if(backupRestoreReloadPending)return;try{normalizeTimeline();save();
 
 
-render();}catch(e){console.error(e);}},1000);
+render({preserveLoad:true});}catch(e){console.error(e);}},1000);
 }catch(e){
   const msg=document.createElement('div');
   msg.style.cssText='margin:12px 0;padding:12px;background:#fee2e2;color:#991b1b;border-radius:9px';
