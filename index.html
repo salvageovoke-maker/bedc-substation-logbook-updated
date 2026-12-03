@@ -110,6 +110,7 @@ button:disabled{opacity:.4;cursor:not-allowed}.btn-light{background:#fff;color:#
 .load-table td{height:27px}
 .load-table td input{display:block;box-sizing:border-box;min-width:0;width:100%;height:27px;border:0;border-radius:0;text-align:center;padding:3px 5px;background:transparent;color:#17212b;font-family:inherit;font-size:13px;outline-offset:-2px}
 .load-table td input:focus{outline:2px solid #246b8e;background:#fff}
+.load-table td input:disabled{opacity:1;-webkit-text-fill-color:#6b2630;color:#6b2630;font-weight:800;cursor:not-allowed;background:transparent}
 .load-table .energy-in{background:#f2cccc}.load-table .fed{background:#d9ead5}.load-table .orho{background:#dceaf7}.load-table .out2a{background:#e6def3}.load-table .out2b{background:#fce4d6}
 .load-table .time-head{background:#24577c}
 .load-help{font-size:12px;color:#607181;margin:0 0 12px}
@@ -991,6 +992,7 @@ function feederCard(f,r){
 }
 function render(){
  const r=currentState();
+ if(typeof renderLoadRows==='function')renderLoadRows();
  if(typeof renderDashboard==='function')renderDashboard();
  $('feederCards').innerHTML=FEEDERS.map(f=>feederCard(f,r)).join('');
  document.querySelectorAll('[data-switch]').forEach(b=>b.addEventListener('click',()=>{const [id,a]=b.dataset.switch.split(':');switchFeeder(id,a);}));
@@ -1079,12 +1081,37 @@ function activeLoadColumns(){
  });
  return cols;
 }
+const LOAD_CURRENT_FIELD_FEEDERS=Object.fromEntries(SLOT_DEFS.flatMap(def=>{const map=LEGACY_LOAD_MAP[def.id];return [[map.R,def.id],[map.Y,def.id],[map.B,def.id]];}));
+function loadSlotTimestamp(index){
+ const slotHour=(index+1)%24,d=new Date(data.start);
+ if(slotHour===0)d.setDate(d.getDate()+1);
+ d.setHours(slotHour,0,0,0);
+ return d.getTime();
+}
+function loadSlotFeederStatus(index,feederId){
+ const slotTime=loadSlotTimestamp(index);
+ let incomerOn=false;
+ const feederOn={'11a':false,'11b':false,'11c':false,'11d':false};
+ for(const event of sorted()){
+  if(event.time>slotTime)break;
+  if(event.feeder==='33')incomerOn=event.action==='ON';
+  else if(Object.prototype.hasOwnProperty.call(feederOn,event.feeder))feederOn[event.feeder]=event.action==='ON';
+ }
+ if(!incomerOn)return {disabled:true,text:'Trip'};
+ if(!feederOn[feederId])return {disabled:true,text:'Open'};
+ return {disabled:false,text:''};
+}
+function effectiveLoadValues(index){
+ // Keep saved numeric readings effective during outages. Empty disabled fields
+ // display Trip/Open, which numericReading() safely treats as zero.
+ return {...(loadData[String(index).padStart(2,'0')]||{})};
+}
 function renderLoadRows(){
  const cols=activeLoadColumns();
  $('loadHead').innerHTML='<tr><th class="time-head">Time</th>'+cols.map(c=>`<th>${feederEscape(c.label)}</th>`).join('')+'</tr>';
  const times=Array.from({length:24},(_,i)=>String((i+1)%24).padStart(2,'0')+':00');
- $('loadRows').innerHTML=times.map((time,i)=>{const key=String(i).padStart(2,'0'),vals=loadData[key]||{};return `<tr><th scope="row">${time}</th>${cols.map(c=>{const estimated=!!(vals._estimated&&vals._estimated[c.field]);return `<td class="${c.cls}"><input class="${estimated?'estimated-reading':''}" type="number" inputmode="decimal" step="any" data-load-time="${key}" data-load-field="${c.field}" aria-label="${time} ${feederEscape(c.label)}${estimated?' estimated':''}" title="${estimated?'Estimated reading. Replace with the actual meter reading when available.':''}" value="${vals[c.field]??''}">${estimated?'<span class="estimate-mark" aria-hidden="true">*</span>':''}</td>`;}).join('')}</tr>`;}).join('');
- document.querySelectorAll('[data-load-field]').forEach(input=>input.addEventListener('input',()=>{const t=input.dataset.loadTime,f=input.dataset.loadField;if(!loadData[t])loadData[t]={};if(input.value==='')delete loadData[t][f];else loadData[t][f]=input.value;if(loadData[t]._estimated)delete loadData[t]._estimated[f];if(loadData[t]._estimated&&Object.keys(loadData[t]._estimated).length===0)delete loadData[t]._estimated;if(Object.keys(loadData[t]).length===0)delete loadData[t];saveReadings();renderDashboard();if($('trendsPage')&&!$('trendsPage').hidden)renderLoadTrends();if($('dailyReportBox').classList.contains('show'))renderDailyReport();}));
+ $('loadRows').innerHTML=times.map((time,i)=>{const key=String(i).padStart(2,'0'),vals=loadData[key]||{};return `<tr><th scope="row">${time}</th>${cols.map(c=>{const estimated=!!(vals._estimated&&vals._estimated[c.field]),feederId=LOAD_CURRENT_FIELD_FEEDERS[c.field],status=feederId?loadSlotFeederStatus(i,feederId):null,disabled=!!(status&&status.disabled),hasReading=vals[c.field]!==undefined&&vals[c.field]!==null&&vals[c.field]!=='',displayValue=disabled?(hasReading?vals[c.field]:status.text):(vals[c.field]??''),showEstimated=estimated&&hasReading,type=disabled?'text':'number';return `<td class="${c.cls}"><input class="${showEstimated?'estimated-reading':''}" type="${type}" ${disabled?'disabled':''} ${disabled?'':'inputmode="decimal" step="any"'} data-load-time="${key}" data-load-field="${c.field}" aria-label="${time} ${feederEscape(c.label)}${disabled?' '+(hasReading?'reading retained':status.text):estimated?' estimated':''}" title="${disabled?(hasReading?'Existing reading retained. Current entry unavailable while the feeder is out of service.':status.text+' · Current entry unavailable while the feeder is out of service.'):(estimated?'Estimated reading. Replace with the actual meter reading when available.':'')}" value="${displayValue}">${showEstimated?'<span class="estimate-mark" aria-hidden="true">*</span>':''}</td>`;}).join('')}</tr>`;}).join('');
+ document.querySelectorAll('[data-load-field]:not(:disabled)').forEach(input=>input.addEventListener('input',()=>{const t=input.dataset.loadTime,f=input.dataset.loadField;if(!loadData[t])loadData[t]={};if(input.value==='')delete loadData[t][f];else loadData[t][f]=input.value;if(loadData[t]._estimated)delete loadData[t]._estimated[f];if(loadData[t]._estimated&&Object.keys(loadData[t]._estimated).length===0)delete loadData[t]._estimated;if(Object.keys(loadData[t]).length===0)delete loadData[t];saveReadings();renderDashboard();if($('trendsPage')&&!$('trendsPage').hidden)renderLoadTrends();if($('dailyReportBox').classList.contains('show'))renderDailyReport();}));
 }
 function populateMissingReadingTimeSelectors(){
  const options=Array.from({length:24},(_,i)=>String((i+1)%24).padStart(2,'0')+':00');
@@ -1177,7 +1204,7 @@ $('clearGeneratedReadingsBtn').addEventListener('click',()=>{
 function numericReading(row,field){const value=Number(row?.[field]??0);return Number.isFinite(value)&&value>0?value:0;}
 
 function trendRows(){
- return Array.from({length:24},(_,i)=>({key:String(i).padStart(2,'0'),time:String((i+1)%24).padStart(2,'0')+':00',values:loadData[String(i).padStart(2,'0')]||{}}));
+ return Array.from({length:24},(_,i)=>({key:String(i).padStart(2,'0'),time:String((i+1)%24).padStart(2,'0')+':00',values:effectiveLoadValues(i)}));
 }
 function trendNum(v){const n=Number(v);return Number.isFinite(n)?n:0;}
 function trendHas(v){return v!==undefined&&v!==null&&String(v).trim()!==''&&Number.isFinite(Number(v));}
@@ -1260,7 +1287,7 @@ function renderLoadTrends(){
 function nilIfZero(value,formatter=v=>String(v)){return value===0?'Nil':formatter(value);}
 function previousDayDate(){const d=new Date();d.setDate(d.getDate()-1);return `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}`;}
 function feederLoadSummary(prefix,fields,energyField,onTime){
- const rows=Array.from({length:24},(_,i)=>({time:String((i+1)%24).padStart(2,'0'),values:loadData[String(i).padStart(2,'0')]||{}}));
+ const rows=Array.from({length:24},(_,i)=>({time:String((i+1)%24).padStart(2,'0'),values:effectiveLoadValues(i)}));
  let maxLoad=0,maxLoadTime='';
  let totalLoad=0;
  for(const row of rows){
@@ -1280,12 +1307,12 @@ function feederLoadSummary(prefix,fields,energyField,onTime){
 }
 
 function latestLoadValue(field){
- const rows=Array.from({length:24},(_,i)=>({time:String((i+1)%24).padStart(2,'0'),values:loadData[String(i).padStart(2,'0')]||{}}));
+ const rows=Array.from({length:24},(_,i)=>({time:String((i+1)%24).padStart(2,'0'),values:effectiveLoadValues(i)}));
  const row=[...rows].reverse().find(x=>x.values[field]!==undefined&&x.values[field]!==null&&String(x.values[field]).trim()!=='');
  return row?{value:row.values[field],time:row.time+':00'}:null;
 }
 function peakPhase(fields){
- const rows=Array.from({length:24},(_,i)=>({time:String((i+1)%24).padStart(2,'0'),values:loadData[String(i).padStart(2,'0')]||{}}));
+ const rows=Array.from({length:24},(_,i)=>({time:String((i+1)%24).padStart(2,'0'),values:effectiveLoadValues(i)}));
  let best=0,at='Nil',phase='Nil';
  for(const row of rows){
   fields.forEach(field=>{
@@ -2072,7 +2099,7 @@ function saveAlertSettings(){
 function alertEscape(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function latestHourlyReading(keys){
  for(let h=23;h>=0;h--){
-  const row=loadData[String(h).padStart(2,'0')]||{};
+  const row=effectiveLoadValues(h);
   const raw=keys.map(k=>row[k]);
   // A phase imbalance is meaningful only when all three phase readings
   // exist in the same hourly record and contain valid numeric values.
